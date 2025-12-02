@@ -1,0 +1,45 @@
+[package]
+name = "wasm-vector-db"
+version = "0.1.0"
+edition = "2021"
+description = "In-browser vector database with WASM and document parsing"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["console_error_panic_hook"]
+
+[dependencies]
+wasm-bindgen = "0.2.92"
+js-sys = "0.3.69"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+console_error_panic_hook = { version = "0.1.7", optional = true }
+wasm-bindgen-futures = "0.4.42"
+
+# PDF parsing (lopdf is more WASM-friendly)
+lopdf = "0.31"
+
+# DOCX parsing
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+quick-xml = "0.31"
+
+# Text processing
+regex = "1.10"
+
+[dependencies.web-sys]
+version = "0.3.69"
+features = [
+    "console",
+    "Window",
+    "Document",
+]
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3.42"
+
+[profile.release]
+opt-level = "s"
+lto = true

@@ -1,0 +1,30 @@
+# Apache configuration for WASM RAG PHP Proxy
+
+# Enable CORS
+<IfModule mod_headers.c>
+    Header always set Access-Control-Allow-Methods "GET, POST, OPTIONS"
+    Header always set Access-Control-Allow-Headers "Content-Type"
+</IfModule>
+
+# URL Rewriting (optional - for clean URLs)
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    
+    # Proxy endpoint
+    RewriteRule ^api/chat$ proxy.php [L]
+    
+    # Database endpoint
+    RewriteRule ^api/load_db$ load_db.php [L]
+</IfModule>
+
+# Protect config file
+<Files "config.php">
+    Order allow,deny
+    Deny from all
+</Files>
+
+# PHP settings
+<IfModule mod_php.c>
+    php_value max_execution_time 120
+    php_value memory_limit 128M
+</IfModule>

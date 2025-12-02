@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Examples - WASM RAG</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">WASM RAG</div>
+    <ul class="nav-links">
+      <li><a href="index.html">Overview</a></li>
+      <li><a href="architecture.html">Architecture</a></li>
+      <li><a href="use-cases.html" class="active">Examples</a></li>
+      <li><a href="components.html">API Reference</a></li>
+      <li><a href="https://github.com/user/wasm-rag" target="_blank">GitHub</a></li>
+    </ul>
+  </nav>
+
+  <header class="page-header">
+    <div class="container">
+      <h1>Examples</h1>
+      <p>Code examples and integration patterns</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="container">
+        <h2>Basic Usage</h2>
+
+        <p>
+          This section demonstrates how to use the WASM module in your own JavaScript projects.
+          The examples show the core operations: initializing the module, parsing documents,
+          creating a vector database, and performing searches.
+        </p>
+
+        <h3>Initializing the WASM Module</h3>
+
+        <p>
+          Before using any WASM functions, you need to load and initialize the module.
+          The module exports a default function that performs initialization and returns
+          the module object with all exported classes.
+        </p>
+
+        <div class="code-block">
+          <pre><code>// Import and initialize the WASM module
+import init, { DocumentParser, TextChunker, VectorDB, VectorSearch }
+  from './wasm/wasm_vector_db.js';
+
+async function setup() {
+  // Initialize WASM - this must be called before using any exports
+  await init();
+
+  console.log('WASM module initialized');
+
+  // Now you can create instances of the exported classes
+  const parser = new DocumentParser(3000);
+  const chunker = new TextChunker(150, 30);
+  const db = new VectorDB(384);
+}
+
+setup();</code></pre>
+        </div>
+
+        <h3>Parsing a Document</h3>
+
+        <p>
+          To parse a document, you need to pass the file as a <code>Uint8Array</code>
+          along with its filename. The parser uses the filename extension to determine
+          the file type. The result is a JSON string that you need to parse.
+        </p>
+
+        <div class="code-block">
+          <pre><code>async function parseDocument(file) {
+  // Create a parser with virtual page size of 3000 characters
+  const parser = new DocumentParser(3000);
+
+  // Read file as ArrayBuffer and convert to Uint8Array
+  const arrayBuffer = await file.arrayBuffer();
+  const data = new Uint8Array(arrayBuffer);
+
+  // Parse the document - returns JSON string
+  const resultJson = parser.parse(data, file.name);
+  const parsed = JSON.parse(resultJson);
+
+  console.log(`Parsed ${parsed.file_name}`);
+  console.log(`Type: ${parsed.file_type}`);
+  console.log(`Pages: ${parsed.total_pages}`);
+
+  // Access individual pages
+  for (const page of parsed.pages) {
+    console.log(`Page ${page.page_number}: ${page.content.substring(0, 100)}...`);
+  }
+
+  return parsed;
+}
+
+// Usage with file input
+document.getElementById('fileInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (file) {
+    const parsed = await parseDocument(file);
+  }
+});</code></pre>
+        </div>
+
+        <h3>Chunking Text</h3>
+
+        <p>
+          After parsing, you typically want to split the text into smaller chunks
+          for embedding. The <code>TextChunker</code> provides two methods: word-based
+          and sentence-based chunking. Sentence-based chunking is recommended for
+          better semantic coherence.
+        </p>
+
+        <div class="code-block">
+          <pre><code>function chunkDocument(parsed) {
+  // Create chunker: 150 words per chunk, 30 words overlap
+  const chunker = new TextChunker(150, 30);
+
+  const allChunks = [];
+
+  for (const page of parsed.pages) {
+    // Use sentence-based chunking for better results
+    const chunksJson = chunker.chunk_text_sentences(
+      page.content,
+      parsed.file_name,
+      page.page_number
+    );
+
+    const chunks = JSON.parse(chunksJson);
+    allChunks.push(...chunks);
+  }
+
+  console.log(`Created ${allChunks.length} chunks`);
+
+  // Each chunk has this structure:
+  // {
+  //   text: "The chunk text...",
+  //   doc_name: "document.pdf",
+  //   page_number: 1,
+  //   chunk_index: 0,
+  //   word_start: 0,
+  //   word_end: 150
+  // }
+
+  return allChunks;
+}</code></pre>
+        </div>
+
+        <h3>Creating Embeddings</h3>
+
+        <p>
+          The WASM module includes a hash-based embedding function. In the Vector DB
+          Builder, embeddings are generated in JavaScript using a similar algorithm
+          that can be run in web workers for parallel processing. Here's a simplified
+          version:
+        </p>
+
+        <div class="code-block">
+          <pre><code>const EMBEDDING_DIM = 384;
+
+function generateEmbedding(text) {
+  // Initialize zero vector
+  const embedding = new Float32Array(EMBEDDING_DIM);
+
+  // Normalize text
+  const normalized = text.toLowerCase().replace(/[^\w\s]/g, ' ');
+  const words = normalized.split(/\s+/).filter(w => w.length > 0);
+
+  // Generate n-grams and hash them
+  const ngrams = [];
+
+  // Unigrams
+  ngrams.push(...words);
+
+  // Bigrams
+  for (let i = 0; i < words.length - 1; i++) {
+    ngrams.push(words[i] + ' ' + words[i + 1]);
+  }
+
+  // Trigrams
+  for (let i = 0; i < words.length - 2; i++) {
+    ngrams.push(words[i] + ' ' + words[i + 1] + ' ' + words[i + 2]);
+  }
+
+  // Hash each n-gram to embedding dimensions
+  for (const ngram of ngrams) {
+    const hash1 = hashString(ngram, 0);
+    const hash2 = hashString(ngram, 1);
+
+    const idx = Math.abs(hash1) % EMBEDDING_DIM;
+    const sign = hash2 % 2 === 0 ? 1 : -1;
+
+    embedding[idx] += sign;
+  }
+
+  // L2 normalize
+  let norm = 0;
+  for (let i = 0; i < EMBEDDING_DIM; i++) {
+    norm += embedding[i] * embedding[i];
+  }
+  norm = Math.sqrt(norm);
+
+  if (norm > 0) {
+    for (let i = 0; i < EMBEDDING_DIM; i++) {
+      embedding[i] /= norm;
+    }
+  }
+
+  return embedding;
+}
+
+// Simple string hash function
+function hashString(str, seed) {
+  let hash = seed;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash) + str.charCodeAt(i);
+    hash = hash & hash; // Convert to 32-bit integer
+  }
+  return hash;
+}</code></pre>
+        </div>
+
+        <h3>Building a Vector Database</h3>
+
+        <p>
+          With parsed text, chunks, and embeddings, you can build a searchable
+          vector database. The <code>VectorDB</code> class stores all chunks
+          and provides search functionality.
+        </p>
+
+        <div class="code-block">
+          <pre><code>async function buildDatabase(file) {
+  // Initialize
+  const parser = new DocumentParser(3000);
+  const chunker = new TextChunker(150, 30);
+  const db = new VectorDB(384);
+
+  // Parse document
+  const data = new Uint8Array(await file.arrayBuffer());
+  const parsed = JSON.parse(parser.parse(data, file.name));
+
+  // Process each page
+  for (const page of parsed.pages) {
+    const chunksJson = chunker.chunk_text_sentences(
+      page.content,
+      parsed.file_name,
+      page.page_number
+    );
+    const chunks = JSON.parse(chunksJson);
+
+    // Add each chunk to database
+    for (const chunk of chunks) {
+      const embedding = generateEmbedding(chunk.text);
+      const id = `${chunk.doc_name}-p${chunk.page_number}-c${chunk.chunk_index}`;
+
+      db.add_chunk(
+        id,
+        chunk.text,
+        embedding,
+        chunk.doc_name,
+        chunk.page_number,
+        chunk.chunk_index
+      );
+    }
+  }
+
+  console.log(`Database has ${db.size()} chunks`);
+
+  return db;
+}
+
+// Export database
+function exportDatabase(db) {
+  const json = db.serialize();
+
+  // Create download link
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'vectordb.json';
+  a.click();
+
+  URL.revokeObjectURL(url);
+}</code></pre>
+        </div>
+
+        <h3>Searching the Database</h3>
+
+        <p>
+          Once you have a database (either built locally or loaded from JSON),
+          you can search it using cosine similarity. The <code>VectorSearch</code>
+          class is optimized for querying.
+        </p>
+
+        <div class="code-block">
+          <pre><code>async function searchDatabase(dbJson, query, topK = 5) {
+  // Create VectorSearch instance
+  const vectorSearch = new VectorSearch(384);
+
+  // Load the database
+  vectorSearch.load_from_json(dbJson);
+
+  console.log(`Loaded ${vectorSearch.size()} chunks`);
+
+  // Search by text - embedding is computed internally
+  const resultsJson = vectorSearch.search_by_text(query, topK);
+  const results = JSON.parse(resultsJson);
+
+  // Display results
+  for (const result of results) {
+    console.log(`Score: ${(result.score * 100).toFixed(1)}%`);
+    console.log(`Source: ${result.metadata.doc_name}, page ${result.metadata.page_number}`);
+    console.log(`Text: ${result.text.substring(0, 200)}...`);
+    console.log('---');
+  }
+
+  return results;
+}
+
+// Example usage
+const dbJson = await fetch('/vectordb.json').then(r => r.text());
+const results = await searchDatabase(dbJson, 'What is machine learning?', 5);</code></pre>
+        </div>
+
+        <h2>Complete RAG Implementation</h2>
+
+        <p>
+          This example shows how to implement the full RAG flow: loading a database,
+          searching for relevant chunks, constructing a prompt, and calling OpenAI's API.
+        </p>
+
+        <div class="code-block">
+          <pre><code>class RAGSystem {
+  constructor() {
+    this.vectorSearch = null;
+    this.apiKey = null;
+  }
+
+  async initialize(dbUrl, apiKey) {
+    // Initialize WASM
+    await init();
+
+    // Load database
+    const dbJson = await fetch(dbUrl).then(r => r.text());
+    this.vectorSearch = new VectorSearch(384);
+    this.vectorSearch.load_from_json(dbJson);
+
+    this.apiKey = apiKey;
+
+    console.log(`RAG system initialized with ${this.vectorSearch.size()} chunks`);
+  }
+
+  async query(question, topK = 5) {
+    if (!this.vectorSearch) {
+      throw new Error('System not initialized');
+    }
+
+    // Step 1: Retrieve relevant chunks
+    const resultsJson = this.vectorSearch.search_by_text(question, topK);
+    const chunks = JSON.parse(resultsJson);
+
+    if (chunks.length === 0) {
+      return {
+        answer: 'No relevant documents found.',
+        sources: []
+      };
+    }
+
+    // Step 2: Build prompt
+    const prompt = this.buildPrompt(question, chunks);
+
+    // Step 3: Call LLM
+    const answer = await this.callOpenAI(prompt);
+
+    return {
+      answer,
+      sources: chunks.map(c => ({
+        doc: c.metadata.doc_name,
+        page: c.metadata.page_number,
+        score: c.score,
+        excerpt: c.text.substring(0, 150) + '...'
+      }))
+    };
+  }
+
+  buildPrompt(question, chunks) {
+    let context = 'Relevant document excerpts:\n\n';
+
+    chunks.forEach((chunk, i) => {
+      context += `--- Excerpt ${i + 1} (${chunk.metadata.doc_name}, page ${chunk.metadata.page_number}) ---\n`;
+      context += chunk.text + '\n\n';
+    });
+
+    context += '---\n\n';
+    context += 'Based on the above excerpts, please answer the following question:\n\n';
+    context += question;
+
+    return context;
+  }
+
+  async callOpenAI(prompt) {
+    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${this.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a helpful assistant that answers questions based on provided document excerpts. If the answer cannot be found in the excerpts, say so clearly.'
+          },
+          {
+            role: 'user',
+            content: prompt
+          }
+        ],
+        temperature: 0.7,
+        max_tokens: 1000
+      })
+    });
+
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error?.message || 'API request failed');
+    }
+
+    const data = await response.json();
+    return data.choices[0].message.content;
+  }
+}
+
+// Usage
+const rag = new RAGSystem();
+await rag.initialize('/vectordb.json', 'sk-your-api-key');
+
+const result = await rag.query('What are the main findings of the study?');
+console.log('Answer:', result.answer);
+console.log('Sources:', result.sources);</code></pre>
+        </div>
+
+        <h2>Application Scenarios</h2>
+
+        <p>
+          The browser-based architecture of WASM RAG makes it suitable for several
+          types of applications. Below are some scenarios where this approach is
+          particularly useful, along with implementation considerations.
+        </p>
+
+        <h3>Personal Knowledge Base</h3>
+
+        <p>
+          Individual users can build a personal knowledge base from their own documents—
+          research papers, notes, ebooks—and query them using natural language. Since
+          all processing happens locally, there are no privacy concerns about uploading
+          personal documents to external services.
+        </p>
+
+        <p>
+          <strong>Implementation approach:</strong> Store the vector database JSON in
+          localStorage or IndexedDB for persistence across sessions. Load it automatically
+          on page load.
+        </p>
+
+        <div class="code-block">
+          <pre><code>// Save database to localStorage
+function saveToLocalStorage(db) {
+  const json = db.serialize();
+  localStorage.setItem('vectordb', json);
+}
+
+// Load from localStorage
+function loadFromLocalStorage() {
+  const json = localStorage.getItem('vectordb');
+  if (json) {
+    const vs = new VectorSearch(384);
+    vs.load_from_json(json);
+    return vs;
+  }
+  return null;
+}</code></pre>
+        </div>
+
+        <h3>Documentation Search</h3>
+
+        <p>
+          Software projects can include a pre-built vector database of their documentation,
+          allowing users to ask questions and get relevant answers. The database can be
+          generated during the build process and deployed as a static JSON file.
+        </p>
+
+        <p>
+          <strong>Implementation approach:</strong> Create a Node.js script that processes
+          documentation files and generates the vector database at build time. Include
+          the JSON file in the deployed assets.
+        </p>
+
+        <div class="diagram-container">
+          <pre class="mermaid">
+flowchart LR
+    MD[Markdown docs] --> Build[Build script]
+    Build --> JSON[(vectordb.json)]
+    JSON --> Deploy[Deploy to CDN]
+    Deploy --> Browser[User's browser]
+          </pre>
+        </div>
+
+        <h3>Offline-First Applications</h3>
+
+        <p>
+          Applications that need to work without internet connectivity can use WASM RAG
+          to provide document search functionality. The WASM module and vector database
+          can be cached using a Service Worker.
+        </p>
+
+        <p>
+          <strong>Implementation approach:</strong> Register a Service Worker that caches
+          the WASM module, JavaScript assets, and vector database. The search functionality
+          will work entirely offline; only the LLM call requires connectivity.
+        </p>
+
+        <div class="code-block">
+          <pre><code>// service-worker.js
+const CACHE_NAME = 'wasm-rag-v1';
+const ASSETS = [
+  '/',
+  '/index.html',
+  '/app.js',
+  '/wasm/wasm_vector_db.js',
+  '/wasm/wasm_vector_db_bg.wasm',
+  '/vectordb.json'
+];
+
+self.addEventListener('install', event => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
+  );
+});
+
+self.addEventListener('fetch', event => {
+  event.respondWith(
+    caches.match(event.request).then(response => {
+      return response || fetch(event.request);
+    })
+  );
+});</code></pre>
+        </div>
+
+        <h3>Privacy-Sensitive Environments</h3>
+
+        <p>
+          Organizations handling confidential documents (legal, medical, financial)
+          can use WASM RAG to provide AI-assisted search without data leaving the
+          user's device. The only external communication is the LLM API call, which
+          contains only the relevant chunks—not the full documents.
+        </p>
+
+        <p>
+          <strong>Implementation approach:</strong> For maximum privacy, use a self-hosted
+          LLM (like Llama via Ollama) instead of OpenAI. This makes the entire system
+          air-gapped from external services.
+        </p>
+
+        <h3>Embedded Widget</h3>
+
+        <p>
+          WASM RAG can be embedded as a widget in existing web applications. For example,
+          a support portal could include a chat widget that answers questions based on
+          the company's help documentation.
+        </p>
+
+        <p>
+          <strong>Implementation approach:</strong> Package the application as a Web
+          Component or an iframe-based widget. Expose a simple configuration API for
+          customization.
+        </p>
+
+        <div class="code-block">
+          <pre><code>// Embed as iframe
+&lt;iframe
+  src="https://your-domain.com/rag-widget.html?db=/docs-vectordb.json"
+  width="400"
+  height="600"
+&gt;&lt;/iframe&gt;
+
+// Or as Web Component
+&lt;wasm-rag-widget
+  database-url="/docs-vectordb.json"
+  placeholder="Ask a question about our documentation..."
+&gt;&lt;/wasm-rag-widget&gt;</code></pre>
+        </div>
+
+        <h2>Extending the System</h2>
+
+        <h3>Using Better Embeddings</h3>
+
+        <p>
+          The hash-based embeddings work reasonably well but are not as accurate as
+          transformer-based models. For better results, you can integrate ONNX Runtime
+          Web to run sentence-transformer models directly in the browser.
+        </p>
+
+        <p>
+          This requires adding the ONNX Runtime Web library, downloading a compatible
+          model (like all-MiniLM-L6-v2 in ONNX format), and modifying the embedding
+          generation code to use the model instead of the hash function.
+        </p>
+
+        <h3>Adding More File Formats</h3>
+
+        <p>
+          The Rust parser can be extended to support additional formats. Potential
+          additions include:
+        </p>
+
+        <ul>
+          <li>EPUB files (using the <code>epub</code> crate)</li>
+          <li>HTML files (using <code>scraper</code> or similar)</li>
+          <li>RTF files</li>
+          <li>PowerPoint/Excel via Office Open XML</li>
+        </ul>
+
+        <h3>Improving Search with Hybrid Approaches</h3>
+
+        <p>
+          The current vector search can be combined with keyword search for better
+          results. A hybrid approach might:
+        </p>
+
+        <ol>
+          <li>Run vector similarity search to get top 20 candidates</li>
+          <li>Run BM25 keyword matching on the same query</li>
+          <li>Combine scores using reciprocal rank fusion</li>
+          <li>Return the final top K</li>
+        </ol>
+
+        <p>
+          This helps when the query contains specific terms that should appear in
+          the results but might not be captured well by semantic similarity alone.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p>WASM RAG is released under the MIT License.</p>
+    </div>
+  </footer>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'neutral',
+      flowchart: { useMaxWidth: true, htmlLabels: true }
+    });
+  </script>
+</body>
+</html>

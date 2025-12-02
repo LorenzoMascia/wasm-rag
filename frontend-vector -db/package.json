@@ -1,0 +1,17 @@
+{
+  "name": "wasm-rag-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "build:wasm": "cd ../wasm-vector-db && wasm-pack build --target web --out-dir ../frontend/src/wasm"
+  },
+  "devDependencies": {
+    "vite": "^5.2.0",
+    "vite-plugin-wasm": "^3.3.0",
+    "vite-plugin-top-level-await": "^1.4.1"
+  }
+}

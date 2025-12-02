@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>API Reference - WASM RAG</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">WASM RAG</div>
+    <ul class="nav-links">
+      <li><a href="index.html">Overview</a></li>
+      <li><a href="architecture.html">Architecture</a></li>
+      <li><a href="use-cases.html">Examples</a></li>
+      <li><a href="components.html" class="active">API Reference</a></li>
+      <li><a href="https://github.com/user/wasm-rag" target="_blank">GitHub</a></li>
+    </ul>
+  </nav>
+
+  <header class="page-header">
+    <div class="container">
+      <h1>API Reference</h1>
+      <p>Complete documentation for the WASM module exports</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="container">
+        <h2>Module Initialization</h2>
+
+        <p>
+          The WASM module must be initialized before any of its exports can be used.
+          The module provides a default export function that handles initialization.
+        </p>
+
+        <div class="code-block">
+          <pre><code>import init, {
+  DocumentParser,
+  TextChunker,
+  VectorDB,
+  VectorSearch
+} from './wasm/wasm_vector_db.js';
+
+// Initialize the WASM module
+await init();
+
+// Now all exports are available for use</code></pre>
+        </div>
+
+        <p>
+          The <code>init()</code> function returns a Promise that resolves when the
+          WASM binary has been fetched, compiled, and instantiated. This typically
+          takes a few hundred milliseconds depending on network speed and device.
+        </p>
+
+        <hr>
+
+        <h2>DocumentParser</h2>
+
+        <p>
+          The <code>DocumentParser</code> class handles parsing of various document
+          formats. It extracts text content from PDF, DOCX, and plain text files.
+        </p>
+
+        <h3>Constructor</h3>
+
+        <div class="api-signature">
+          <code>new DocumentParser(virtual_page_size: number)</code>
+        </div>
+
+        <p>
+          Creates a new document parser instance.
+        </p>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>virtual_page_size</code></td>
+            <td>number</td>
+            <td>
+              For plain text files, specifies the character count at which to split
+              into virtual "pages". Recommended value: 3000. This parameter does not
+              affect PDF or DOCX files, which have their own page structure.
+            </td>
+          </tr>
+        </table>
+
+        <h3>Methods</h3>
+
+        <h4>parse</h4>
+
+        <div class="api-signature">
+          <code>parse(data: Uint8Array, filename: string): string</code>
+        </div>
+
+        <p>
+          Parses a document and returns its content as a JSON string.
+        </p>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>data</code></td>
+            <td>Uint8Array</td>
+            <td>The raw bytes of the document file</td>
+          </tr>
+          <tr>
+            <td><code>filename</code></td>
+            <td>string</td>
+            <td>The original filename, used to detect file type from extension</td>
+          </tr>
+        </table>
+
+        <p><strong>Returns:</strong> A JSON string representing the parsed document.</p>
+
+        <h4>Return Format</h4>
+
+        <div class="code-block">
+          <pre><code>{
+  "file_name": "document.pdf",
+  "file_type": "pdf",           // "pdf", "docx", "txt", "md", "csv"
+  "pages": [
+    {
+      "page_number": 1,
+      "content": "Text content of page 1..."
+    },
+    {
+      "page_number": 2,
+      "content": "Text content of page 2..."
+    }
+  ],
+  "total_pages": 2
+}</code></pre>
+        </div>
+
+        <h4>Supported File Types</h4>
+
+        <table class="param-table">
+          <tr>
+            <th>Extension</th>
+            <th>Type</th>
+            <th>Parser Implementation</th>
+          </tr>
+          <tr>
+            <td><code>.pdf</code></td>
+            <td>pdf</td>
+            <td>Uses <code>lopdf</code> crate to extract text from PDF content streams</td>
+          </tr>
+          <tr>
+            <td><code>.docx</code></td>
+            <td>docx</td>
+            <td>Uses <code>zip</code> + <code>quick-xml</code> to parse Office Open XML</td>
+          </tr>
+          <tr>
+            <td><code>.txt</code></td>
+            <td>txt</td>
+            <td>Direct UTF-8 text, split by virtual page size</td>
+          </tr>
+          <tr>
+            <td><code>.md</code></td>
+            <td>md</td>
+            <td>Same as txt</td>
+          </tr>
+          <tr>
+            <td><code>.csv</code></td>
+            <td>csv</td>
+            <td>Same as txt</td>
+          </tr>
+        </table>
+
+        <hr>
+
+        <h2>TextChunker</h2>
+
+        <p>
+          The <code>TextChunker</code> class splits text into smaller, overlapping
+          chunks suitable for embedding. It provides two chunking strategies.
+        </p>
+
+        <h3>Constructor</h3>
+
+        <div class="api-signature">
+          <code>new TextChunker(chunk_size: number, chunk_overlap: number)</code>
+        </div>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>chunk_size</code></td>
+            <td>number</td>
+            <td>Target number of words per chunk. Recommended: 150</td>
+          </tr>
+          <tr>
+            <td><code>chunk_overlap</code></td>
+            <td>number</td>
+            <td>Number of words to overlap between chunks. Recommended: 30</td>
+          </tr>
+        </table>
+
+        <h3>Methods</h3>
+
+        <h4>chunk_text</h4>
+
+        <div class="api-signature">
+          <code>chunk_text(text: string, doc_name: string, page_number: number): string</code>
+        </div>
+
+        <p>
+          Splits text into chunks based on word count. Fast but may break mid-sentence.
+        </p>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>text</code></td>
+            <td>string</td>
+            <td>The text content to chunk</td>
+          </tr>
+          <tr>
+            <td><code>doc_name</code></td>
+            <td>string</td>
+            <td>Document name for metadata</td>
+          </tr>
+          <tr>
+            <td><code>page_number</code></td>
+            <td>number</td>
+            <td>Page number for metadata</td>
+          </tr>
+        </table>
+
+        <h4>chunk_text_sentences</h4>
+
+        <div class="api-signature">
+          <code>chunk_text_sentences(text: string, doc_name: string, page_number: number): string</code>
+        </div>
+
+        <p>
+          Splits text into chunks while respecting sentence boundaries. Produces more
+          semantically coherent chunks. This is the recommended method.
+        </p>
+
+        <p>Parameters are the same as <code>chunk_text</code>.</p>
+
+        <h4>Return Format</h4>
+
+        <p>Both methods return a JSON string representing an array of chunks:</p>
+
+        <div class="code-block">
+          <pre><code>[
+  {
+    "text": "The chunk text content...",
+    "doc_name": "document.pdf",
+    "page_number": 1,
+    "chunk_index": 0,
+    "word_start": 0,
+    "word_end": 150
+  },
+  {
+    "text": "Next chunk with overlap...",
+    "doc_name": "document.pdf",
+    "page_number": 1,
+    "chunk_index": 1,
+    "word_start": 120,
+    "word_end": 270
+  }
+]</code></pre>
+        </div>
+
+        <hr>
+
+        <h2>VectorDB</h2>
+
+        <p>
+          The <code>VectorDB</code> class provides in-memory storage for document chunks
+          with their embeddings. It supports adding chunks, searching, and serialization.
+        </p>
+
+        <h3>Constructor</h3>
+
+        <div class="api-signature">
+          <code>new VectorDB(embedding_dim: number)</code>
+        </div>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>embedding_dim</code></td>
+            <td>number</td>
+            <td>Dimension of embedding vectors. Must be consistent across all chunks. Default project value: 384</td>
+          </tr>
+        </table>
+
+        <h3>Methods</h3>
+
+        <h4>add_chunk</h4>
+
+        <div class="api-signature">
+          <code>add_chunk(id: string, text: string, embedding: Float32Array, doc_name: string, page_number: number, chunk_index: number): void</code>
+        </div>
+
+        <p>Adds a single chunk to the database.</p>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>id</code></td>
+            <td>string</td>
+            <td>Unique identifier for the chunk</td>
+          </tr>
+          <tr>
+            <td><code>text</code></td>
+            <td>string</td>
+            <td>The text content of the chunk</td>
+          </tr>
+          <tr>
+            <td><code>embedding</code></td>
+            <td>Float32Array</td>
+            <td>The embedding vector (must match embedding_dim)</td>
+          </tr>
+          <tr>
+            <td><code>doc_name</code></td>
+            <td>string</td>
+            <td>Source document name</td>
+          </tr>
+          <tr>
+            <td><code>page_number</code></td>
+            <td>number</td>
+            <td>Page number in source document</td>
+          </tr>
+          <tr>
+            <td><code>chunk_index</code></td>
+            <td>number</td>
+            <td>Chunk index within the page</td>
+          </tr>
+        </table>
+
+        <h4>add_chunks_batch</h4>
+
+        <div class="api-signature">
+          <code>add_chunks_batch(chunks_json: string): number</code>
+        </div>
+
+        <p>
+          Adds multiple chunks at once. More efficient than calling <code>add_chunk</code>
+          repeatedly.
+        </p>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>chunks_json</code></td>
+            <td>string</td>
+            <td>JSON array of chunk objects (see serialization format)</td>
+          </tr>
+        </table>
+
+        <p><strong>Returns:</strong> Number of chunks added.</p>
+
+        <h4>search</h4>
+
+        <div class="api-signature">
+          <code>search(query_embedding: Float32Array, k: number): string</code>
+        </div>
+
+        <p>Searches for the k most similar chunks to the query embedding.</p>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>query_embedding</code></td>
+            <td>Float32Array</td>
+            <td>The query embedding vector</td>
+          </tr>
+          <tr>
+            <td><code>k</code></td>
+            <td>number</td>
+            <td>Number of results to return</td>
+          </tr>
+        </table>
+
+        <p><strong>Returns:</strong> JSON string with search results (see format below).</p>
+
+        <h4>search_in_document</h4>
+
+        <div class="api-signature">
+          <code>search_in_document(query_embedding: Float32Array, doc_name: string, k: number): string</code>
+        </div>
+
+        <p>Searches within a specific document only.</p>
+
+        <h4>size</h4>
+
+        <div class="api-signature">
+          <code>size(): number</code>
+        </div>
+
+        <p><strong>Returns:</strong> The total number of chunks in the database.</p>
+
+        <h4>get_documents</h4>
+
+        <div class="api-signature">
+          <code>get_documents(): string</code>
+        </div>
+
+        <p><strong>Returns:</strong> JSON string with document statistics.</p>
+
+        <div class="code-block">
+          <pre><code>[
+  {
+    "doc_name": "document.pdf",
+    "chunk_count": 42,
+    "page_count": 10
+  }
+]</code></pre>
+        </div>
+
+        <h4>remove_document</h4>
+
+        <div class="api-signature">
+          <code>remove_document(doc_name: string): number</code>
+        </div>
+
+        <p>Removes all chunks belonging to a specific document.</p>
+
+        <p><strong>Returns:</strong> Number of chunks removed.</p>
+
+        <h4>clear</h4>
+
+        <div class="api-signature">
+          <code>clear(): void</code>
+        </div>
+
+        <p>Removes all chunks from the database.</p>
+
+        <h4>serialize</h4>
+
+        <div class="api-signature">
+          <code>serialize(): string</code>
+        </div>
+
+        <p>
+          Exports the entire database as a JSON string. This can be saved to a file
+          or localStorage for later use.
+        </p>
+
+        <h4>deserialize (static)</h4>
+
+        <div class="api-signature">
+          <code>VectorDB.deserialize(json: string): VectorDB</code>
+        </div>
+
+        <p>Creates a new VectorDB instance from a serialized JSON string.</p>
+
+        <h4>get_chunk</h4>
+
+        <div class="api-signature">
+          <code>get_chunk(id: string): string</code>
+        </div>
+
+        <p><strong>Returns:</strong> JSON string with the chunk data, or throws if not found.</p>
+
+        <hr>
+
+        <h2>VectorSearch</h2>
+
+        <p>
+          The <code>VectorSearch</code> class is optimized for the query phase of RAG.
+          It can load a serialized database and provides convenient search methods
+          that handle embedding computation internally.
+        </p>
+
+        <h3>Constructor</h3>
+
+        <div class="api-signature">
+          <code>new VectorSearch(embedding_dim: number)</code>
+        </div>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>embedding_dim</code></td>
+            <td>number</td>
+            <td>Dimension of embedding vectors (must match the database). Default: 384</td>
+          </tr>
+        </table>
+
+        <h3>Methods</h3>
+
+        <h4>load_from_json</h4>
+
+        <div class="api-signature">
+          <code>load_from_json(json: string): void</code>
+        </div>
+
+        <p>Loads a serialized VectorDB database.</p>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>json</code></td>
+            <td>string</td>
+            <td>JSON string from <code>VectorDB.serialize()</code></td>
+          </tr>
+        </table>
+
+        <h4>search_by_text</h4>
+
+        <div class="api-signature">
+          <code>search_by_text(query: string, k: number): string</code>
+        </div>
+
+        <p>
+          The recommended search method. Computes the query embedding internally and
+          returns the top-k most similar chunks.
+        </p>
+
+        <table class="param-table">
+          <tr>
+            <th>Parameter</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>query</code></td>
+            <td>string</td>
+            <td>The search query in natural language</td>
+          </tr>
+          <tr>
+            <td><code>k</code></td>
+            <td>number</td>
+            <td>Number of results to return</td>
+          </tr>
+        </table>
+
+        <p><strong>Returns:</strong> JSON string with search results.</p>
+
+        <h4>search</h4>
+
+        <div class="api-signature">
+          <code>search(query_embedding: Float32Array, k: number): string</code>
+        </div>
+
+        <p>Searches using a pre-computed embedding vector.</p>
+
+        <h4>compute_query_embedding</h4>
+
+        <div class="api-signature">
+          <code>compute_query_embedding(text: string): Float32Array</code>
+        </div>
+
+        <p>
+          Computes an embedding for the given text. Useful if you need the embedding
+          for other purposes.
+        </p>
+
+        <h4>size</h4>
+
+        <div class="api-signature">
+          <code>size(): number</code>
+        </div>
+
+        <p><strong>Returns:</strong> The number of chunks in the loaded database.</p>
+
+        <h4>embedding_dim</h4>
+
+        <div class="api-signature">
+          <code>embedding_dim(): number</code>
+        </div>
+
+        <p><strong>Returns:</strong> The embedding dimension of the loaded database.</p>
+
+        <h4>get_documents</h4>
+
+        <div class="api-signature">
+          <code>get_documents(): string</code>
+        </div>
+
+        <p><strong>Returns:</strong> JSON string listing all documents in the database.</p>
+
+        <hr>
+
+        <h2>Data Formats</h2>
+
+        <h3>Search Result Format</h3>
+
+        <p>
+          Search methods return a JSON string representing an array of results,
+          sorted by similarity score in descending order.
+        </p>
+
+        <div class="code-block">
+          <pre><code>[
+  {
+    "id": "document-p3-c2",
+    "text": "The full text of the matching chunk...",
+    "score": 0.8723,
+    "metadata": {
+      "doc_name": "document.pdf",
+      "page_number": 3,
+      "chunk_index": 2
+    }
+  },
+  {
+    "id": "document-p1-c0",
+    "text": "Another relevant chunk...",
+    "score": 0.7651,
+    "metadata": {
+      "doc_name": "document.pdf",
+      "page_number": 1,
+      "chunk_index": 0
+    }
+  }
+]</code></pre>
+        </div>
+
+        <table class="param-table">
+          <tr>
+            <th>Field</th>
+            <th>Type</th>
+            <th>Description</th>
+          </tr>
+          <tr>
+            <td><code>id</code></td>
+            <td>string</td>
+            <td>Unique chunk identifier</td>
+          </tr>
+          <tr>
+            <td><code>text</code></td>
+            <td>string</td>
+            <td>Full text content of the chunk</td>
+          </tr>
+          <tr>
+            <td><code>score</code></td>
+            <td>number</td>
+            <td>Cosine similarity score (0.0 to 1.0)</td>
+          </tr>
+          <tr>
+            <td><code>metadata.doc_name</code></td>
+            <td>string</td>
+            <td>Source document filename</td>
+          </tr>
+          <tr>
+            <td><code>metadata.page_number</code></td>
+            <td>number</td>
+            <td>Page number in source document</td>
+          </tr>
+          <tr>
+            <td><code>metadata.chunk_index</code></td>
+            <td>number</td>
+            <td>Chunk position within the page</td>
+          </tr>
+        </table>
+
+        <h3>Serialized Database Format</h3>
+
+        <p>
+          The format produced by <code>VectorDB.serialize()</code> and consumed by
+          <code>VectorSearch.load_from_json()</code>.
+        </p>
+
+        <div class="code-block">
+          <pre><code>{
+  "embedding_dim": 384,
+  "chunks": [
+    {
+      "id": "document-p1-c0",
+      "text": "The chunk text content...",
+      "embedding": [0.0234, -0.1567, 0.0891, ...],
+      "metadata": {
+        "doc_name": "document.pdf",
+        "page_number": 1,
+        "chunk_index": 0
+      }
+    }
+  ]
+}</code></pre>
+        </div>
+
+        <hr>
+
+        <h2>Error Handling</h2>
+
+        <p>
+          WASM functions that can fail throw JavaScript exceptions with descriptive
+          error messages. Common error conditions include:
+        </p>
+
+        <ul>
+          <li><strong>Invalid embedding dimension:</strong> The embedding vector length doesn't match the database's expected dimension</li>
+          <li><strong>JSON parsing error:</strong> Invalid JSON passed to deserialize or batch add methods</li>
+          <li><strong>File parsing error:</strong> Unsupported file format or corrupted file data</li>
+          <li><strong>Chunk not found:</strong> Requested chunk ID doesn't exist in the database</li>
+        </ul>
+
+        <div class="code-block">
+          <pre><code>try {
+  const results = vectorSearch.search_by_text(query, 5);
+  // Process results
+} catch (error) {
+  console.error('Search failed:', error.message);
+}</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p>WASM RAG is released under the MIT License.</p>
+    </div>
+  </footer>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'neutral',
+      flowchart: { useMaxWidth: true, htmlLabels: true }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WASM RAG - Documentation</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">WASM RAG</div>
+    <ul class="nav-links">
+      <li><a href="index.html" class="active">Overview</a></li>
+      <li><a href="architecture.html">Architecture</a></li>
+      <li><a href="use-cases.html">Examples</a></li>
+      <li><a href="components.html">API Reference</a></li>
+      <li><a href="https://github.com/user/wasm-rag" target="_blank">GitHub</a></li>
+    </ul>
+  </nav>
+
+  <header class="page-header">
+    <div class="container">
+      <h1>WASM RAG</h1>
+      <p>In-Browser Vector Database and Retrieval-Augmented Generation</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="container">
+        <h2>Project Overview</h2>
+
+        <p>
+          WASM RAG is an open-source project that implements a complete RAG (Retrieval-Augmented Generation)
+          pipeline that runs entirely in the web browser. The core functionality is written in Rust and
+          compiled to WebAssembly, enabling document parsing, text chunking, embedding generation, and
+          vector similarity search without any server-side processing.
+        </p>
+
+        <p>
+          The project consists of two web applications that share a common Rust/WASM core:
+        </p>
+
+        <ul>
+          <li><strong>Vector DB Builder</strong>: Upload and process documents (PDF, DOCX, TXT) to create a searchable vector database</li>
+          <li><strong>RAG Query Interface</strong>: Load a vector database and ask questions using natural language, with AI-generated responses</li>
+        </ul>
+
+        <h3>Motivation</h3>
+
+        <p>
+          Traditional RAG systems require significant server infrastructure: GPU-enabled servers for
+          embedding generation, vector database services (Pinecone, Weaviate, Milvus), and document
+          processing backends. This creates barriers for:
+        </p>
+
+        <ul>
+          <li>Individual developers who want to experiment with RAG without cloud costs</li>
+          <li>Applications with strict data privacy requirements where documents cannot leave the client</li>
+          <li>Offline or low-connectivity environments</li>
+          <li>Educational projects and prototypes</li>
+        </ul>
+
+        <p>
+          WASM RAG addresses these challenges by moving all document processing to the browser.
+          The only server requirement is static file hosting, and optionally a simple PHP proxy
+          for OpenAI API calls (to keep the API key secure).
+        </p>
+
+        <h3>How It Works</h3>
+
+        <p>
+          The system operates in two phases: indexing and querying.
+        </p>
+
+        <p>
+          <strong>Indexing Phase (Vector DB Builder):</strong> When a user uploads a document,
+          the WASM module parses the file format (PDF using lopdf, DOCX using zip+quick-xml),
+          extracts text content page by page, splits the text into overlapping chunks of
+          approximately 150 words, generates a 384-dimensional embedding vector for each chunk
+          using a hash-based algorithm, and stores everything in an in-memory vector database.
+          The database can then be exported as a JSON file.
+        </p>
+
+        <p>
+          <strong>Query Phase (RAG Interface):</strong> The user loads a previously exported
+          vector database. When they ask a question, the system computes an embedding for the
+          query text, performs a cosine similarity search against all stored chunks, retrieves
+          the top-K most relevant chunks, constructs a prompt that includes these chunks as context,
+          and sends the prompt to OpenAI's API. The response is displayed along with source citations.
+        </p>
+
+        <div class="diagram-container">
+          <pre class="mermaid">
+flowchart LR
+    subgraph Indexing["Indexing Phase"]
+        A[Document] --> B[Parse]
+        B --> C[Chunk]
+        C --> D[Embed]
+        D --> E[(Vector DB)]
+    end
+
+    subgraph Query["Query Phase"]
+        F[Question] --> G[Embed]
+        G --> H[Search]
+        E --> H
+        H --> I[Top-K]
+        I --> J[LLM]
+        J --> K[Answer]
+    end
+          </pre>
+        </div>
+
+        <h3>Technical Specifications</h3>
+
+        <table class="spec-table">
+          <tr>
+            <th>Component</th>
+            <th>Specification</th>
+          </tr>
+          <tr>
+            <td>Embedding Dimension</td>
+            <td>384 (compatible with all-MiniLM-L6-v2 format)</td>
+          </tr>
+          <tr>
+            <td>Chunk Size</td>
+            <td>~150 words with 30-word overlap</td>
+          </tr>
+          <tr>
+            <td>Search Algorithm</td>
+            <td>Brute-force cosine similarity (O(n) linear scan)</td>
+          </tr>
+          <tr>
+            <td>Supported Formats</td>
+            <td>PDF, DOCX, TXT, MD, CSV</td>
+          </tr>
+          <tr>
+            <td>WASM Module Size</td>
+            <td>~1MB compressed</td>
+          </tr>
+          <tr>
+            <td>Memory per Chunk</td>
+            <td>~2KB (text + 384 floats + metadata)</td>
+          </tr>
+        </table>
+
+        <h3>Limitations</h3>
+
+        <p>
+          This project is designed for small to medium document collections (up to ~100,000 chunks).
+          The linear search algorithm becomes slow with millions of vectors. For production systems
+          with larger datasets, consider implementing HNSW indexing or using a dedicated vector database.
+        </p>
+
+        <p>
+          The hash-based embedding function provides reasonable semantic similarity for general text
+          but is not as accurate as transformer-based models like OpenAI's ada-002 or sentence-transformers.
+          For higher accuracy, the project can be extended to integrate ONNX Runtime Web.
+        </p>
+
+        <p>
+          PDF parsing extracts text only. Scanned documents, images, and complex layouts are not supported.
+          DOCX parsing extracts plain text and does not preserve formatting.
+        </p>
+
+        <h3>Project Structure</h3>
+
+        <div class="code-block">
+          <pre><code>wasm-rag/
+├── wasm-vector-db/           # Rust/WASM core module
+│   ├── src/
+│   │   ├── lib.rs            # VectorDB, TextChunker
+│   │   ├── parser.rs         # DocumentParser
+│   │   └── search.rs         # VectorSearch
+│   └── Cargo.toml
+├── frontend-vector-db/       # Vector DB Builder
+│   ├── index.html
+│   └── src/app.js
+├── frontend-rag/             # RAG Query Interface
+│   ├── index.html
+│   └── src/app.js
+├── php-proxy/                # OpenAI API proxy
+│   ├── config.php
+│   ├── proxy.php
+│   └── load_db.php
+└── docs/                     # Documentation</code></pre>
+        </div>
+
+        <h3>Requirements</h3>
+
+        <ul>
+          <li><strong>Rust</strong> with wasm32-unknown-unknown target</li>
+          <li><strong>wasm-pack</strong> for compiling Rust to WASM</li>
+          <li><strong>Node.js 18+</strong> for frontend development</li>
+          <li><strong>PHP 7.4+</strong> (optional, for API proxy)</li>
+        </ul>
+
+        <h3>Quick Start</h3>
+
+        <div class="code-block">
+          <pre><code># Install Rust WASM target
+rustup target add wasm32-unknown-unknown
+cargo install wasm-pack
+
+# Build WASM module
+cd wasm-vector-db
+wasm-pack build --target web --out-dir ../frontend-vector-db/src/wasm
+wasm-pack build --target web --out-dir ../frontend-rag/src/wasm
+
+# Start Vector DB Builder
+cd frontend-vector-db
+npm install && npm run dev
+# Open http://localhost:5173
+
+# Start RAG Interface
+cd frontend-rag
+npm install && npm run dev
+# Open http://localhost:5174</code></pre>
+        </div>
+
+        <h3>Next Steps</h3>
+
+        <ul>
+          <li><a href="architecture.html">Architecture</a> - Detailed technical documentation of each component</li>
+          <li><a href="use-cases.html">Examples</a> - Code examples and integration patterns</li>
+          <li><a href="components.html">API Reference</a> - Complete API documentation for the WASM module</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p>WASM RAG is released under the MIT License.</p>
+    </div>
+  </footer>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'neutral',
+      flowchart: { useMaxWidth: true, htmlLabels: true }
+    });
+  </script>
+</body>
+</html>

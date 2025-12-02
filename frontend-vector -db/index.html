@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WASM RAG - Vector Database</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #1a1a2e; color: #eee; min-height: 100vh; padding: 20px;
+    }
+    .container { max-width: 900px; margin: 0 auto; }
+    h1 { text-align: center; margin-bottom: 20px; color: #00d4ff; }
+
+    /* Drop Zone */
+    .dropzone {
+      border: 2px dashed #555; border-radius: 12px; padding: 40px;
+      text-align: center; margin-bottom: 20px; transition: all 0.3s;
+      background: #16213e;
+    }
+    .dropzone.dragover { border-color: #00d4ff; background: #1a2744; }
+    .dropzone p { color: #888; margin-bottom: 10px; }
+    .dropzone input { display: none; }
+    .dropzone label {
+      display: inline-block; padding: 10px 20px; background: #00d4ff;
+      color: #000; border-radius: 6px; cursor: pointer; font-weight: 500;
+    }
+    .dropzone label:hover { background: #00b8e6; }
+
+    /* Status */
+    .status {
+      background: #16213e; padding: 15px; border-radius: 8px;
+      margin-bottom: 20px; font-size: 14px;
+    }
+    .status .info { color: #00d4ff; }
+    .status .error { color: #ff6b6b; }
+    .status .success { color: #51cf66; }
+
+    /* Documents List */
+    .documents { margin-bottom: 20px; }
+    .documents h3 { margin-bottom: 10px; color: #888; font-size: 14px; }
+    .doc-item {
+      display: flex; justify-content: space-between; align-items: center;
+      background: #16213e; padding: 12px 15px; border-radius: 6px;
+      margin-bottom: 8px;
+    }
+    .doc-item .name { font-weight: 500; }
+    .doc-item .meta { color: #888; font-size: 13px; }
+    .doc-item button {
+      background: #ff6b6b; border: none; color: #fff; padding: 5px 12px;
+      border-radius: 4px; cursor: pointer; font-size: 12px;
+    }
+    .doc-item button:hover { background: #ff5252; }
+
+    /* Search */
+    .search-box {
+      display: flex; gap: 10px; margin-bottom: 20px;
+    }
+    .search-box input {
+      flex: 1; padding: 12px 15px; border: none; border-radius: 6px;
+      background: #16213e; color: #eee; font-size: 15px;
+    }
+    .search-box input:focus { outline: 2px solid #00d4ff; }
+    .search-box button {
+      padding: 12px 25px; background: #00d4ff; border: none;
+      border-radius: 6px; color: #000; font-weight: 600; cursor: pointer;
+    }
+    .search-box button:hover { background: #00b8e6; }
+    .search-box button:disabled { background: #555; cursor: not-allowed; }
+
+    /* Results */
+    .results h3 { margin-bottom: 10px; color: #888; font-size: 14px; }
+    .result-item {
+      background: #16213e; padding: 15px; border-radius: 8px;
+      margin-bottom: 10px; border-left: 3px solid #00d4ff;
+    }
+    .result-item .score {
+      display: inline-block; background: #00d4ff; color: #000;
+      padding: 2px 8px; border-radius: 4px; font-size: 12px;
+      font-weight: 600; margin-bottom: 8px;
+    }
+    .result-item .text { line-height: 1.5; margin-bottom: 8px; }
+    .result-item .source { color: #888; font-size: 12px; }
+
+    /* Actions */
+    .actions {
+      display: flex; gap: 10px; margin-top: 20px;
+    }
+    .actions button {
+      padding: 10px 20px; border: none; border-radius: 6px;
+      cursor: pointer; font-weight: 500;
+    }
+    .actions .save { background: #51cf66; color: #000; }
+    .actions .clear { background: #ff6b6b; color: #fff; }
+    .actions .export { background: #845ef7; color: #fff; }
+
+    /* Loading */
+    .loading { display: none; text-align: center; padding: 20px; }
+    .loading.show { display: block; }
+    .spinner {
+      width: 30px; height: 30px; border: 3px solid #333;
+      border-top-color: #00d4ff; border-radius: 50%;
+      animation: spin 1s linear infinite; margin: 0 auto 10px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>WASM RAG</h1>
+
+    <!-- Drop Zone -->
+    <div class="dropzone" id="dropzone">
+      <p>Drag & drop documents here</p>
+      <p style="font-size: 12px; color: #666;">PDF, DOCX, TXT, MD, CSV</p>
+      <label for="fileInput">Select Files</label>
+      <input type="file" id="fileInput" multiple accept=".pdf,.docx,.txt,.md,.csv">
+    </div>
+
+    <!-- Status -->
+    <div class="status" id="status">
+      <span class="info">Ready. Loading WASM module...</span>
+    </div>
+
+    <!-- Loading -->
+    <div class="loading" id="loading">
+      <div class="spinner"></div>
+      <span id="loadingText">Processing...</span>
+    </div>
+
+    <!-- Documents -->
+    <div class="documents" id="documentsSection" style="display: none;">
+      <h3>INDEXED DOCUMENTS</h3>
+      <div id="documentsList"></div>
+    </div>
+
+    <!-- Search -->
+    <div class="search-box">
+      <input type="text" id="searchInput" placeholder="Search in documents...">
+      <button id="searchBtn" disabled>Search</button>
+    </div>
+
+    <!-- Results -->
+    <div class="results" id="resultsSection" style="display: none;">
+      <h3>RESULTS</h3>
+      <div id="resultsList"></div>
+    </div>
+
+    <!-- Actions -->
+    <div class="actions">
+      <button class="export" id="exportBtn" disabled>Export DB</button>
+      <button class="clear" id="clearBtn" disabled>Clear All</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

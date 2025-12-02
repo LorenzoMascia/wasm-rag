@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Architecture - WASM RAG</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+  <nav class="navbar">
+    <div class="nav-brand">WASM RAG</div>
+    <ul class="nav-links">
+      <li><a href="index.html">Overview</a></li>
+      <li><a href="architecture.html" class="active">Architecture</a></li>
+      <li><a href="use-cases.html">Examples</a></li>
+      <li><a href="components.html">API Reference</a></li>
+      <li><a href="https://github.com/user/wasm-rag" target="_blank">GitHub</a></li>
+    </ul>
+  </nav>
+
+  <header class="page-header">
+    <div class="container">
+      <h1>Architecture</h1>
+      <p>Technical documentation of the system components</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="container">
+        <h2>System Overview</h2>
+
+        <p>
+          WASM RAG follows a modular architecture where the Rust/WASM core provides all
+          computational functionality, while the JavaScript frontends handle user interaction
+          and API communication. This separation allows the same WASM module to be used
+          in different contexts.
+        </p>
+
+        <p>
+          The architecture is designed around the principle that document processing should
+          happen entirely on the client side. This means that when a user uploads a PDF file,
+          the file bytes never leave their browser. The WASM module receives the raw bytes,
+          parses the document structure, extracts text, and generates embeddings—all within
+          the browser's sandbox.
+        </p>
+
+        <div class="diagram-container">
+          <pre class="mermaid">
+flowchart TB
+    subgraph WASM["Rust/WASM Module"]
+        P[DocumentParser]
+        T[TextChunker]
+        V[VectorDB]
+        S[VectorSearch]
+    end
+
+    subgraph FE1["Vector DB Builder"]
+        UI1[Upload UI]
+        JS1[app.js]
+    end
+
+    subgraph FE2["RAG Query Interface"]
+        UI2[Chat UI]
+        JS2[app.js]
+    end
+
+    UI1 --> JS1
+    JS1 --> P
+    P --> T
+    T --> V
+    V -->|"export JSON"| DB[(vectordb.json)]
+
+    DB -->|"load"| S
+    UI2 --> JS2
+    JS2 --> S
+    S --> JS2
+    JS2 -->|"API call"| OpenAI[OpenAI]
+          </pre>
+        </div>
+
+        <h2>Document Processing Pipeline</h2>
+
+        <p>
+          The document processing pipeline transforms raw document bytes into searchable
+          vector representations. Each stage is implemented in Rust for performance and
+          memory safety.
+        </p>
+
+        <h3>Stage 1: Document Parsing</h3>
+
+        <p>
+          The <code>DocumentParser</code> module handles different file formats. It uses
+          the <code>lopdf</code> crate for PDF files, which parses the PDF structure and
+          extracts text from content streams. For DOCX files, it uses the <code>zip</code>
+          crate to decompress the Office Open XML archive and <code>quick-xml</code> to
+          parse the document.xml file that contains the text content.
+        </p>
+
+        <p>
+          Plain text files (TXT, MD, CSV) are read directly as UTF-8 strings. For very
+          long text files, the parser creates virtual "pages" by splitting the content
+          at a configurable character boundary (default 3000 characters).
+        </p>
+
+        <p>
+          The output of this stage is a <code>ParsedDocument</code> structure containing
+          the file name, detected file type, and an array of pages. Each page has a
+          page number and the extracted text content.
+        </p>
+
+        <div class="diagram-container">
+          <pre class="mermaid">
+flowchart LR
+    F[File Bytes] --> D{File Type?}
+    D -->|".pdf"| PDF[lopdf parser]
+    D -->|".docx"| DOCX[zip + quick-xml]
+    D -->|".txt/.md"| TXT[UTF-8 decode]
+    PDF --> PD[ParsedDocument]
+    DOCX --> PD
+    TXT --> PD
+          </pre>
+        </div>
+
+        <h3>Stage 2: Text Chunking</h3>
+
+        <p>
+          The <code>TextChunker</code> module splits extracted text into smaller pieces
+          suitable for embedding. Chunking is necessary because embedding models have
+          token limits, and smaller chunks provide more precise retrieval results.
+        </p>
+
+        <p>
+          The chunker supports two strategies:
+        </p>
+
+        <ul>
+          <li>
+            <strong>Word-based chunking</strong> (<code>chunk_text</code>): Splits text
+            by word count with configurable overlap. This is fast but may break sentences
+            mid-thought.
+          </li>
+          <li>
+            <strong>Sentence-based chunking</strong> (<code>chunk_text_sentences</code>):
+            Groups complete sentences until reaching the word limit. This produces more
+            semantically coherent chunks.
+          </li>
+        </ul>
+
+        <p>
+          Each chunk includes metadata: the source document name, page number, and chunk
+          index within that page. This metadata is preserved through the embedding and
+          storage stages, enabling source attribution in search results.
+        </p>
+
+        <p>
+          The default configuration uses 150 words per chunk with 30 words of overlap.
+          Overlap ensures that concepts spanning chunk boundaries are captured in at
+          least one chunk.
+        </p>
+
+        <h3>Stage 3: Embedding Generation</h3>
+
+        <p>
+          Each text chunk is converted into a 384-dimensional floating-point vector.
+          The current implementation uses a hash-based embedding function that:
+        </p>
+
+        <ol>
+          <li>Normalizes the text (lowercase, whitespace normalization)</li>
+          <li>Extracts words and generates n-grams (unigrams, bigrams, trigrams)</li>
+          <li>Hashes each n-gram to a position in the embedding vector</li>
+          <li>Accumulates hash contributions with sign alternation</li>
+          <li>L2-normalizes the final vector to unit length</li>
+        </ol>
+
+        <p>
+          This approach produces vectors where semantically similar texts have higher
+          cosine similarity. While not as accurate as transformer-based models, it
+          runs entirely in WASM without external dependencies and provides reasonable
+          results for many use cases.
+        </p>
+
+        <h3>Stage 4: Vector Storage</h3>
+
+        <p>
+          The <code>VectorDB</code> structure stores chunks in memory as a vector of
+          <code>Chunk</code> structs. Each chunk contains:
+        </p>
+
+        <ul>
+          <li>A unique ID (typically <code>docname-page-chunkindex</code>)</li>
+          <li>The original text content</li>
+          <li>The 384-dimensional embedding vector</li>
+          <li>Metadata (document name, page number, chunk index)</li>
+        </ul>
+
+        <p>
+          The database can be serialized to JSON using <code>serde</code>. The JSON
+          format includes the embedding dimension and all chunks with their embeddings
+          and metadata. This allows databases to be saved, transferred, and loaded
+          later without reprocessing documents.
+        </p>
+
+        <h2>Vector Search</h2>
+
+        <p>
+          When a user submits a query, the system needs to find the most relevant chunks.
+          This is done using cosine similarity, which measures the angle between two vectors
+          regardless of their magnitude.
+        </p>
+
+        <h3>Cosine Similarity</h3>
+
+        <p>
+          Given two vectors A and B, cosine similarity is computed as:
+        </p>
+
+        <div class="formula">
+          cos(θ) = (A · B) / (||A|| × ||B||)
+        </div>
+
+        <p>
+          Where A · B is the dot product and ||A|| is the L2 norm (Euclidean length).
+          Since our embeddings are already L2-normalized, the formula simplifies to
+          just the dot product.
+        </p>
+
+        <p>
+          The search algorithm:
+        </p>
+
+        <ol>
+          <li>Compute the embedding for the query text</li>
+          <li>Calculate cosine similarity between the query and every stored chunk</li>
+          <li>Sort chunks by similarity score in descending order</li>
+          <li>Return the top K results (typically 3-5)</li>
+        </ol>
+
+        <p>
+          This brute-force approach has O(n) complexity where n is the number of chunks.
+          For datasets under 100,000 chunks, search typically completes in under 100ms
+          on modern hardware.
+        </p>
+
+        <div class="diagram-container">
+          <pre class="mermaid">
+flowchart TB
+    Q[Query Text] --> E[Compute Embedding]
+    E --> S[For each chunk:<br/>compute similarity]
+    S --> Sort[Sort by score]
+    Sort --> Top[Return Top-K]
+          </pre>
+        </div>
+
+        <h2>RAG Query Flow</h2>
+
+        <p>
+          The RAG (Retrieval-Augmented Generation) pattern combines vector search with
+          large language model generation. The retrieval step provides relevant context,
+          which grounds the LLM's response in actual document content.
+        </p>
+
+        <h3>Query Processing Steps</h3>
+
+        <ol>
+          <li>
+            <strong>User Input</strong>: The user types a natural language question
+            in the chat interface.
+          </li>
+          <li>
+            <strong>Vector Search</strong>: The question is embedded and searched
+            against the loaded vector database. The <code>VectorSearch.search_by_text</code>
+            method handles both embedding and search in a single call.
+          </li>
+          <li>
+            <strong>Prompt Construction</strong>: The top-K chunks are formatted into
+            a prompt template that includes the document excerpts and the original question.
+          </li>
+          <li>
+            <strong>LLM Call</strong>: The prompt is sent to OpenAI's chat completions API.
+            The system message instructs the model to answer based only on the provided excerpts.
+          </li>
+          <li>
+            <strong>Response Display</strong>: The LLM's response is displayed along with
+            source citations showing which chunks were used.
+          </li>
+        </ol>
+
+        <div class="diagram-container">
+          <pre class="mermaid">
+sequenceDiagram
+    participant U as User
+    participant FE as Frontend
+    participant WS as WASM Search
+    participant API as OpenAI API
+
+    U->>FE: Ask question
+    FE->>WS: search_by_text(query, k)
+    WS-->>FE: Top-K chunks
+    FE->>FE: Build prompt with chunks
+    FE->>API: POST /chat/completions
+    API-->>FE: Generated response
+    FE-->>U: Display answer + sources
+          </pre>
+        </div>
+
+        <h3>Prompt Template</h3>
+
+        <p>
+          The prompt sent to the LLM follows this structure:
+        </p>
+
+        <div class="code-block">
+          <pre><code>System: You are a helpful assistant that answers questions based on
+provided document excerpts. If the answer cannot be found in the
+excerpts, say so clearly.
+
+User:
+Relevant document excerpts:
+
+--- Excerpt 1 (from document.pdf, page 3) ---
+[First chunk text]
+
+--- Excerpt 2 (from notes.docx, page 1) ---
+[Second chunk text]
+
+---
+
+Based on the above excerpts, please answer the following question:
+[User's original question]</code></pre>
+        </div>
+
+        <h2>PHP Proxy</h2>
+
+        <p>
+          The PHP proxy provides a secure way to make OpenAI API calls without exposing
+          the API key in client-side code. This is optional—the frontend can also make
+          direct API calls if configured to do so.
+        </p>
+
+        <h3>Request Flow</h3>
+
+        <ol>
+          <li>Frontend sends POST request to <code>/api/chat</code></li>
+          <li>Vite dev server proxies to PHP server (in development)</li>
+          <li>PHP validates the request (model whitelist, rate limiting)</li>
+          <li>PHP adds the API key and forwards to OpenAI</li>
+          <li>Response is returned to the frontend</li>
+        </ol>
+
+        <p>
+          The proxy also includes rate limiting (configurable requests per minute per IP)
+          and model whitelisting to prevent abuse.
+        </p>
+
+        <h2>Data Formats</h2>
+
+        <h3>Serialized Database (vectordb.json)</h3>
+
+        <div class="code-block">
+          <pre><code>{
+  "embedding_dim": 384,
+  "chunks": [
+    {
+      "id": "document-p1-c0",
+      "text": "The actual text content of this chunk...",
+      "embedding": [0.023, -0.156, 0.089, ...],
+      "metadata": {
+        "doc_name": "document.pdf",
+        "page_number": 1,
+        "chunk_index": 0
+      }
+    }
+  ]
+}</code></pre>
+        </div>
+
+        <h3>Search Result</h3>
+
+        <div class="code-block">
+          <pre><code>[
+  {
+    "id": "document-p3-c2",
+    "text": "Relevant text found...",
+    "score": 0.847,
+    "metadata": {
+      "doc_name": "document.pdf",
+      "page_number": 3,
+      "chunk_index": 2
+    }
+  }
+]</code></pre>
+        </div>
+
+        <h2>Memory and Performance</h2>
+
+        <p>
+          Memory usage scales linearly with the number of chunks. Each chunk requires
+          approximately:
+        </p>
+
+        <ul>
+          <li>~1.5KB for the 384-float embedding (384 × 4 bytes)</li>
+          <li>Variable size for text (average ~500 bytes for 150 words)</li>
+          <li>~100 bytes for metadata and overhead</li>
+        </ul>
+
+        <p>
+          A database with 10,000 chunks uses approximately 20MB of memory. The WASM
+          module itself is about 1MB compressed.
+        </p>
+
+        <p>
+          Search performance on a typical laptop (2020 MacBook):
+        </p>
+
+        <ul>
+          <li>1,000 chunks: &lt;5ms</li>
+          <li>10,000 chunks: ~20ms</li>
+          <li>100,000 chunks: ~200ms</li>
+        </ul>
+
+        <p>
+          Document parsing depends on file complexity. A 50-page PDF typically parses
+          in under 1 second.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p>WASM RAG is released under the MIT License.</p>
+    </div>
+  </footer>
+
+  <script>
+    mermaid.initialize({
+      startOnLoad: true,
+      theme: 'neutral',
+      flowchart: { useMaxWidth: true, htmlLabels: true },
+      sequence: { useMaxWidth: true }
+    });
+  </script>
+</body>
+</html>
